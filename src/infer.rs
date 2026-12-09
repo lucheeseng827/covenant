@@ -1157,7 +1157,9 @@ impl Draft {
         // literal: a drifting enum name here would emit a draft that does
         // not parse (it did, once — hence this comment and the round-trip
         // test that caught it).
-        let policy = serde_yaml::to_string(&c.policy).unwrap_or_default();
+        // Three scalars always render; an empty policy section would read as
+        // the defaults, which is not what failing to render should mean.
+        let policy = crate::yaml::to_string(&c.policy).expect("a policy renders as YAML");
         let _ = writeln!(out, "\npolicy:");
         for line in policy.lines().filter(|l| !l.trim().is_empty()) {
             let annotation = match line.split(':').next().map(str::trim) {
@@ -1233,7 +1235,7 @@ fn yaml_scalar(s: &str) -> String {
         && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
         && !s.starts_with(['-', '.'])
         && s.parse::<f64>().is_err()
-        // serde_yaml resolves 0x/0o/0b scalars as INTEGERS, so a string
+        // The reader resolves 0x/0o/0b scalars as INTEGERS, so a string
         // value like "0x2A" would come back as 42 and never match the data
         // it was drafted from. `f64::parse` does not catch these.
         && !is_yaml_radix_int(s)

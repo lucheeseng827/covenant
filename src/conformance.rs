@@ -175,7 +175,7 @@ pub fn load(path: &Path) -> Result<Vector> {
         message,
     };
     let v: Vector =
-        serde_yaml::from_str(&text).map_err(|e| invalid(format!("not a vector: {e}")))?;
+        crate::yaml::from_str(&text).map_err(|e| invalid(format!("not a vector: {e}")))?;
     if v.vector != VECTOR_FORMAT {
         return Err(invalid(format!(
             "vector format {} is not supported (this release reads {VECTOR_FORMAT})",

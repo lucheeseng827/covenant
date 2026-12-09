@@ -33,11 +33,11 @@ pub const VERSIONS: &[&str] = &["v3.0.0", "v3.0.1", "v3.0.2", "v3.1.0", "v3.2.0"
 
 /// True for a document that declares itself an ODCS contract (an
 /// `apiVersion` and a `kind`, and no `covenant:` revision).
-pub(crate) fn looks_like_odcs(doc: &serde_yaml::Value) -> bool {
-    let Some(map) = doc.as_mapping() else {
+pub(crate) fn looks_like_odcs(doc: &serde_json::Value) -> bool {
+    let Some(map) = doc.as_object() else {
         return false;
     };
-    let has = |k: &str| map.contains_key(serde_yaml::Value::String(k.to_string()));
+    let has = |k: &str| map.contains_key(k);
     has("apiVersion") && has("kind") && !has("covenant")
 }
 
@@ -54,7 +54,7 @@ pub(crate) struct Converted {
 /// contract at all.
 pub(crate) fn convert(source: &str, origin: &str) -> Result<Converted> {
     let doc: Doc =
-        serde_yaml::from_str(source).map_err(|e| parse_err(origin, format!("ODCS: {e}")))?;
+        crate::yaml::from_str(source).map_err(|e| parse_err(origin, format!("ODCS: {e}")))?;
     if doc.kind != "DataContract" {
         return Err(parse_err(
             origin,

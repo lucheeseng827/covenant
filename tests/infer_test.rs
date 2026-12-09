@@ -101,6 +101,56 @@ fn radix_looking_strings_survive_the_yaml_round_trip() {
     assert_round_trips(&draft, &path);
 }
 
+/// What YAML 1.1 read as booleans, nulls and octals is text in the data, and
+/// must come back from the draft as that text: in two fields, since an enum
+/// is drafted from at most twelve values.
+#[test]
+fn yaml_1_1_lookalikes_survive_the_round_trip_as_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let firsts = [
+        "yes", "no", "on", "off", "y", "n", "~", "null", "True", "FALSE",
+    ];
+    let seconds = [
+        "010",
+        "08",
+        "1e3",
+        ".inf",
+        "-1",
+        "+12",
+        "1.0",
+        "12:30:00",
+        "2026-11-26",
+        "1_000",
+    ];
+    let data: String = (0..80)
+        .map(|i| {
+            format!(
+                "{{\"flag\": \"{}\", \"code\": \"{}\"}}\n",
+                firsts[i % firsts.len()],
+                seconds[i % seconds.len()]
+            )
+        })
+        .collect();
+    let path = write(dir.path(), "codes.ndjson", &data);
+    let draft = infer_paths(std::slice::from_ref(&path), &InferOptions::default()).unwrap();
+
+    let yaml = draft.to_yaml();
+    let reparsed = Contract::parse(&yaml, "<draft>").expect("must reparse");
+    for (field, values) in [("flag", &firsts[..]), ("code", &seconds[..])] {
+        let allowed = reparsed.models["codes"].fields[field]
+            .allowed
+            .as_ref()
+            .unwrap_or_else(|| panic!("{field} drafted no enum:\n{yaml}"));
+        for v in values {
+            assert!(
+                allowed.contains(&serde_json::Value::String(v.to_string())),
+                "{v} must survive as a string:\n{yaml}"
+            );
+        }
+    }
+    assert_round_trips(&draft, &path);
+}
+
 #[test]
 fn a_draft_always_parses_compiles_and_accepts_its_own_sample() {
     // The whole feature is worthless if the draft needs hand-repair before
@@ -637,4 +687,27 @@ fn options_name_the_contract_and_can_switch_guesses_off() {
     assert!(model.fields["status"].allowed.is_none(), "enums off");
     assert!(model.fields["amount"].min.is_none(), "ranges off");
     Contract::parse(&draft.to_yaml(), "<draft>").unwrap();
+}
+
+/// The draft's `policy:` block, exactly: rendered from the struct by the YAML
+/// writer and annotated line by line, so a change in how the writer quotes,
+/// indents or spells an enum shows here, not as a draft that misreads.
+#[test]
+fn the_policy_block_is_rendered_exactly() {
+    let dir = tempfile::tempdir().unwrap();
+    let draft = draft_from(dir.path(), &orders_ndjson());
+    let yaml = draft.to_yaml();
+    let block: String = yaml
+        .lines()
+        .skip_while(|l| *l != "policy:")
+        .take(4)
+        .map(|l| format!("{l}\n"))
+        .collect();
+    assert_eq!(
+        block,
+        "policy:\n  on_violation: block   # block = fail CI / withhold records; warn = report only\n  \
+         max_violations: 0  # budget for known dirt while a producer cleans up\n  \
+         sample_violations: 10 # example violations kept per (field, rule)\n",
+        "{yaml}"
+    );
 }

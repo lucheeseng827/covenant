@@ -239,6 +239,8 @@ impl Rule {
 /// Accumulates violations with exact counts and capped samples.
 #[derive(Debug)]
 pub struct Collector {
+    /// Where a `unique` rule first met a value its budget left no room for.
+    unique_stopped: Option<UniqueStopped>,
     sample_cap: usize,
     total: u64,
     /// (field-or-"", rule) → exact count.
@@ -250,6 +252,7 @@ impl Collector {
     /// A collector keeping at most `sample_cap` samples per (field, rule).
     pub fn new(sample_cap: usize) -> Self {
         Collector {
+            unique_stopped: None,
             sample_cap,
             total: 0,
             counts: IndexMap::new(),
@@ -283,8 +286,43 @@ impl Collector {
         self.total
     }
 
+    /// Note that `model`'s `unique` rules could not hold a value at `row`:
+    /// their budget of `budget` bytes is spent. Past it the tracker holds no
+    /// new value for any field, so every `unique` field is named. The first
+    /// such row is kept; the report says uniqueness was not checked from
+    /// there, and lists each rule as not enforced.
+    pub fn unique_unheld(&mut self, model: &crate::compile::CompiledModel, row: u64, budget: u64) {
+        if self.unique_stopped.is_none() {
+            self.unique_stopped = Some(UniqueStopped {
+                fields: model
+                    .fields
+                    .iter()
+                    .filter(|f| f.unique)
+                    .map(|f| f.name.clone())
+                    .collect(),
+                row,
+                budget,
+            });
+        }
+    }
+
     /// Finish the run: fold counts and samples into a [`CheckReport`].
     pub fn into_report(self, header: ReportHeader, rows: u64) -> CheckReport {
+        let unenforced = self
+            .unique_stopped
+            .iter()
+            .flat_map(|stop| {
+                stop.fields.iter().map(|field| crate::spec::UnenforcedRule {
+                    path: format!("models.{}.fields.{}", header.model, field),
+                    rule: "unique".to_string(),
+                    reason: format!(
+                        "not checked from row {}: the values `unique` holds reached its budget \
+                         of {} bytes (--unique-memory)",
+                        stop.row, stop.budget
+                    ),
+                })
+            })
+            .collect();
         let per_rule = self
             .counts
             .into_iter()
@@ -301,9 +339,25 @@ impl Collector {
             violations: self.total,
             per_rule,
             samples: self.samples,
-            unenforced: Vec::new(),
+            unenforced,
+            unique_stopped: self.unique_stopped,
         }
     }
+}
+
+/// Where a `unique` rule stopped being checked: the values it holds reached
+/// its budget. Uniqueness is not checked from that row on — a later repeat of
+/// a value first seen there or after goes uncaught — while every other rule
+/// is still checked on every row.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct UniqueStopped {
+    /// The model's `unique` fields: all of them stop together, since the
+    /// budget is the tracker's, not a field's.
+    pub fields: Vec<String>,
+    /// That value's row, numbered as the report's violations are.
+    pub row: u64,
+    /// The budget, in bytes.
+    pub budget: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -350,9 +404,21 @@ pub struct CheckReport {
     /// enforceable part of the contract — a partial check, never a full one.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub unenforced: Vec<crate::spec::UnenforcedRule>,
+    /// Set when a `unique` rule's budget ran out (`--unique-memory`): the
+    /// check did not finish for uniqueness, and `unenforced` says so too. A
+    /// verdict over such a report is partial; `covenant check` refuses it
+    /// (exit 2) unless the run allowed unenforced rules.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unique_stopped: Option<UniqueStopped>,
 }
 
 impl CheckReport {
+    /// Name the contract's rules this run skipped (`--allow-unenforced`),
+    /// ahead of any the run itself left unchecked.
+    pub fn skip_rules(&mut self, rules: &[crate::spec::UnenforcedRule]) {
+        self.unenforced.splice(0..0, rules.iter().cloned());
+    }
+
     /// Whether this report's violations fit within the given budget.
     pub fn passed(&self, max_violations: u64) -> bool {
         self.violations <= max_violations
@@ -385,7 +451,7 @@ impl CheckReport {
         if !self.unenforced.is_empty() {
             let _ = writeln!(
                 s,
-                "  not enforced (--allow-unenforced): {} contract rule(s)\n{}",
+                "  not enforced: {} contract rule(s)\n{}",
                 self.unenforced.len(),
                 crate::spec::render_unenforced(&self.unenforced)
                     .lines()

@@ -8,7 +8,7 @@
 name = "covenant-redpanda-transform"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.85"
+rust-version = "1.89"
 license = "Apache-2.0"
 publish = true
 description = "A Redpanda Data Transform that enforces a Covenant data contract on every record written to its input topic."

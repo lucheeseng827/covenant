@@ -19,7 +19,7 @@ use arrow_array::{RecordBatch, RecordBatchReader};
 use arrow_schema::ArrowError;
 use covenant::compile::{CompiledContract, CompiledModel};
 use covenant::engine::arrow::{validate_source_batch, SchemaFindings};
-use covenant::engine::UniqueTracker;
+use covenant::engine::{UniqueTracker, DEFAULT_UNIQUE_BUDGET};
 use covenant::error::CovenantError;
 use covenant::protocol::{Outcome, Producer, ReportDocument, RunContext, RunTiming, SampleMode};
 use covenant::report::{CheckReport, Collector, ReportHeader};
@@ -33,6 +33,9 @@ pub struct Loaded {
     /// Rules the reader could not enforce, when the caller allowed a partial
     /// contract. Every report carries them.
     pub unenforced: Vec<UnenforcedRule>,
+    /// Whether a partial check may pass: rules skipped, or a `unique` rule
+    /// whose memory ran out.
+    pub allow_unenforced: bool,
 }
 
 impl Loaded {
@@ -79,6 +82,7 @@ impl Loaded {
             compiled,
             model,
             unenforced,
+            allow_unenforced,
         })
     }
 
@@ -96,20 +100,37 @@ impl Loaded {
         self.compiled.policy.on_violation == OnViolation::Warn
     }
 
-    /// The verdict, decided as `covenant check` decides it.
+    /// Whether a `unique` rule ran out of memory before the input ended, in a
+    /// run that did not allow a partial check.
+    fn unfinished(&self, report: &CheckReport) -> bool {
+        !self.allow_unenforced && !self.warn_only() && report.unique_stopped.is_some()
+    }
+
+    /// The verdict, decided as `covenant check` decides it: a check that did
+    /// not finish is not a pass.
     pub fn passed(&self, report: &CheckReport) -> bool {
-        self.warn_only() || report.passed(self.budget())
+        !self.unfinished(report) && (self.warn_only() || report.passed(self.budget()))
     }
 
     /// The verdict as the report document says it: pass, fail, or warn for a
-    /// contract that only warns.
+    /// contract that only warns; fail for a check that did not finish.
     pub fn outcome(&self, report: &CheckReport) -> Outcome {
+        if self.unfinished(report) {
+            return Outcome::Fail;
+        }
         Outcome::judge(report.violations, self.budget(), self.warn_only())
     }
 
     /// Check a file: NDJSON, CSV or Parquet, by extension.
     pub fn check_path(&self, path: &Path) -> Result<CheckReport, CovenantError> {
-        let report = sources::check_path(&self.compiled, self.model(), path, None)?;
+        let report = sources::check_path_budgeted(
+            &self.compiled,
+            self.model(),
+            path,
+            None,
+            None,
+            Some(DEFAULT_UNIQUE_BUDGET),
+        )?;
         Ok(self.finish(report))
     }
 
@@ -118,7 +139,7 @@ impl Loaded {
     pub fn check_ndjson(&self, ndjson: &str, source: &str) -> Result<CheckReport, CovenantError> {
         let model = self.model();
         let mut collector = Collector::new(self.compiled.policy.sample_violations);
-        let mut unique = UniqueTracker::new(model);
+        let mut unique = UniqueTracker::with_budget(model, Some(DEFAULT_UNIQUE_BUDGET));
         let rows = sources::check_ndjson_reader(
             model,
             Cursor::new(ndjson.as_bytes()),
@@ -139,7 +160,7 @@ impl Loaded {
         let model = self.model();
         let schema = reader.schema();
         let mut collector = Collector::new(self.compiled.policy.sample_violations);
-        let mut unique = UniqueTracker::new(model);
+        let mut unique = UniqueTracker::with_budget(model, Some(DEFAULT_UNIQUE_BUDGET));
         let mut rows: u64 = 0;
         // One stream is one source: a schema problem counts once, however
         // many batches carry it, as it does for the command's files.
@@ -183,7 +204,7 @@ impl Loaded {
 
     /// A verdict over part of a contract says which part it skipped.
     fn finish(&self, mut report: CheckReport) -> CheckReport {
-        report.unenforced = self.unenforced.clone();
+        report.skip_rules(&self.unenforced);
         report
     }
 }

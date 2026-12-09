@@ -74,13 +74,30 @@ pub fn check_path(
 }
 
 /// [`check_path`], also feeding every record or batch the engines validate
-/// to `profiler` — the same read, not a second pass over the file.
+/// to `profiler` — the same read, not a second pass over the file. Like
+/// [`check_path`], with no budget on `unique`: every distinct value is held,
+/// and the verdict [`CheckReport::passed`] gives is a whole one. For a bound,
+/// [`check_path_budgeted`].
 pub fn check_path_profiled(
     contract: &CompiledContract,
     model: &CompiledModel,
     path: &Path,
     format: Option<DataFormat>,
     profiler: Option<&mut Profiler>,
+) -> Result<CheckReport> {
+    check_path_budgeted(contract, model, path, format, profiler, None)
+}
+
+/// [`check_path_profiled`], with the most bytes the `unique` rules may hold
+/// their values in (`None`: no limit). Past it uniqueness is not checked for
+/// the rest of the input, and the report's `unique_stopped` says from where.
+pub fn check_path_budgeted(
+    contract: &CompiledContract,
+    model: &CompiledModel,
+    path: &Path,
+    format: Option<DataFormat>,
+    profiler: Option<&mut Profiler>,
+    unique_budget: Option<u64>,
 ) -> Result<CheckReport> {
     let format = match format {
         Some(f) => f,
@@ -94,7 +111,7 @@ pub fn check_path_profiled(
         source: path.display().to_string(),
     };
     let mut collector = Collector::new(contract.policy.sample_violations);
-    let mut unique = UniqueTracker::new(model);
+    let mut unique = UniqueTracker::with_budget(model, unique_budget);
 
     let rows = match format {
         DataFormat::Ndjson => {
@@ -192,6 +209,11 @@ pub fn check_ndjson_reader_profiled<R: BufRead>(
                 }
                 for v in scratch.drain(..) {
                     out.push(v);
+                }
+                // The record whose value the budget first left no room for:
+                // the report says uniqueness was not checked from it on.
+                if unique.spent().is_some() {
+                    out.unique_unheld(model, row, unique.budget().unwrap_or(0));
                 }
             }
             Err(e) => {

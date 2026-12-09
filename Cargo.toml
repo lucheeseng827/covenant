@@ -9,11 +9,12 @@ panic = "unwind"
 
 [package]
 name = "covenant-data"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2021"
-# Minimum supported Rust: arrow/parquet 58 and clap 4.6 require 1.85. CI's `msrv`
-# job reads this line and builds with exactly this toolchain, so it cannot drift.
-rust-version = "1.85"
+# Minimum supported Rust: serde-saphyr, the YAML reader, requires 1.89 (arrow/parquet
+# 58 and clap 4.6 need 1.85). CI's `msrv` job reads this line and builds with exactly
+# this toolchain, so it cannot drift.
+rust-version = "1.89"
 license = "Apache-2.0"
 description = "Data-contract enforcement runtime: one compiled contract, run at every boundary the data crosses. `covenant check` gates files in CI (NDJSON/CSV/Parquet), `covenant gate` is a stdin-to-stdout stream interceptor with dead-letter envelopes, `covenant diff` classifies contract changes as breaking/risky/info with producer/consumer impact and enforces the semver bump, and the Arrow RecordBatch validator embeds in-process. A single static binary."
 homepage = "https://github.com/lucheeseng827/covenant"
@@ -70,7 +71,9 @@ pkg-fmt = "zip"
 clap = { version = "4", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-serde_yaml = "0.9"
+# YAML in and out, read as YAML 1.2's core schema (src/yaml.rs sets it): maintained,
+# panic-free on malformed input, with limits on depth, nodes and aliases.
+serde-saphyr = { version = "2.2", default-features = false, features = ["deserialize", "serialize"] }
 # field order in a contract is meaning (reports/diffs follow author order), so models
 # and fields deserialize into IndexMap, not BTreeMap
 indexmap = { version = "2", features = ["serde"] }

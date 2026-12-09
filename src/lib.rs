@@ -60,6 +60,7 @@ pub mod serve;
 pub mod sketch;
 pub mod sources;
 pub mod spec;
+pub(crate) mod yaml;
 
 pub use compile::CompiledContract;
 pub use error::{CovenantError, Result};

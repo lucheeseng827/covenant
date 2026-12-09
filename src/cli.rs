@@ -378,6 +378,18 @@ pub enum Command {
         /// The key from OPENLINEAGE_API_KEY; a failure is one warning
         #[arg(long, value_name = "URL")]
         openlineage: Option<String>,
+        /// The most memory `unique` rules may hold the values they have seen
+        /// in: a number of bytes, or one with a suffix in powers of 1024
+        /// (`512M`, `2GiB`). Past it uniqueness is not checked for the rest of
+        /// the input, and the run is refused (exit 2) unless
+        /// --allow-unenforced accepts it as partial
+        #[arg(
+            long,
+            value_name = "BYTES",
+            default_value = "512MiB",
+            value_parser = parse_bytes
+        )]
+        unique_memory: u64,
         #[arg(long, value_enum, default_value_t = OutputFormat::Human)]
         format: OutputFormat,
     },
@@ -852,6 +864,7 @@ fn dispatch(cli: Cli) -> crate::error::Result<i32> {
             report_samples,
             report_to,
             openlineage,
+            unique_memory,
             format,
         } => {
             let clock = RunClock::start();
@@ -901,12 +914,13 @@ fn dispatch(cli: Cli) -> crate::error::Result<i32> {
                 .map(|_| crate::profile::Profiler::new(&compiled, target));
             let mut reports = Vec::with_capacity(data.len());
             for path in &data {
-                let mut report = sources::check_path_profiled(
+                let mut report = sources::check_path_budgeted(
                     &compiled,
                     target,
                     path,
                     data_format.map(Into::into),
                     profiler.as_mut(),
+                    Some(unique_memory),
                 )?;
                 // Mark scoped runs in the report itself: a JSON artifact
                 // saying "conforms to orders v1.2.0" must not be mistaken
@@ -914,8 +928,8 @@ fn dispatch(cli: Cli) -> crate::error::Result<i32> {
                 // fields were validated with strict off.
                 report.as_consumer = scoped_consumer.clone();
                 // Same reason: a verdict over part of the contract carries
-                // the list of what it skipped.
-                report.unenforced = unenforced.clone();
+                // the list of what it skipped, ahead of what the run did.
+                report.skip_rules(&unenforced);
                 reports.push(report);
             }
             // The budget is a per-run allowance (spec: violations tolerated
@@ -964,6 +978,31 @@ fn dispatch(cli: Cli) -> crate::error::Result<i32> {
                         if written.rows == 1 { "" } else { "s" },
                         path.display()
                     );
+                }
+            }
+            // A `unique` rule whose budget ran out did not check the whole
+            // input: no verdict, and nothing delivered as one, unless the run
+            // allowed a partial check — or the contract only warns, and so
+            // gives no verdict to withhold: its report says what went unchecked.
+            if !allow_unenforced && !warn_only {
+                if let Some((source, stop)) = reports
+                    .iter()
+                    .find_map(|r| r.unique_stopped.as_ref().map(|s| (&r.source, s)))
+                {
+                    return Err(CovenantError::Usage {
+                        message: format!(
+                            "{source}: `unique` on {} was not checked from row {}: the values \
+                             it holds reached the {} bytes --unique-memory allows. Raise it, \
+                             or pass --allow-unenforced to accept a partial check",
+                            stop.fields
+                                .iter()
+                                .map(|f| format!("{f:?}"))
+                                .collect::<Vec<_>>()
+                                .join(", "),
+                            stop.row,
+                            stop.budget
+                        ),
+                    });
                 }
             }
             let outcome = Outcome::judge(total_violations, budget, warn_only);
@@ -1736,9 +1775,48 @@ policy:
   sample_violations: 10   # examples kept per (field, rule) in reports
 "#;
 
+/// A size in bytes: a number, or one with a suffix in powers of 1024 (`K`,
+/// `M`, `G`, `T`, each with or without `i` and `B`, in any case): `4096`,
+/// `512M`, `2GiB`.
+fn parse_bytes(s: &str) -> std::result::Result<u64, String> {
+    let s = s.trim();
+    let digits = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
+    let (number, unit) = s.split_at(digits);
+    let number: u64 = number.parse().map_err(|_| {
+        format!("`{s}` is not a size: a number of bytes, as `4096`, `512M` or `2GiB`")
+    })?;
+    let shift = match unit.trim().to_ascii_lowercase().as_str() {
+        "" | "b" => 0,
+        "k" | "kb" | "kib" => 10,
+        "m" | "mb" | "mib" => 20,
+        "g" | "gb" | "gib" => 30,
+        "t" | "tb" | "tib" => 40,
+        _ => {
+            return Err(format!(
+                "`{s}` has an unknown unit: use K, M, G or T (powers of 1024)"
+            ))
+        }
+    };
+    number
+        .checked_mul(1u64 << shift)
+        .ok_or_else(|| format!("`{s}` is more bytes than can be counted"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::kafka_source;
+
+    /// The `--unique-memory` default the help shows is the library's.
+    #[test]
+    fn the_unique_memory_default_is_the_library_budget() {
+        use clap::Parser;
+        let cli =
+            super::Cli::try_parse_from(["covenant", "check", "-c", "c.yaml", "d.ndjson"]).unwrap();
+        let super::Command::Check { unique_memory, .. } = cli.command else {
+            panic!("not a check");
+        };
+        assert_eq!(unique_memory, crate::engine::DEFAULT_UNIQUE_BUDGET);
+    }
 
     #[test]
     fn a_topic_is_named_by_its_first_bootstrap_server_without_the_listener() {

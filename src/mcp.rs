@@ -366,18 +366,22 @@ fn check(args: &Value) -> ToolResult {
 
     let mut reports = Vec::new();
     for path in &paths {
-        reports.push(crate::sources::check_path_profiled(
+        reports.push(crate::sources::check_path_budgeted(
             &compiled,
             target,
             Path::new(path),
             None,
             profiler.as_mut(),
+            Some(crate::engine::DEFAULT_UNIQUE_BUDGET),
         )?);
     }
     if let Some(records) = records {
         let ndjson: String = records.iter().map(|r| format!("{r}\n")).collect();
         let mut collector = crate::report::Collector::new(compiled.policy.sample_violations);
-        let mut unique = crate::engine::UniqueTracker::new(target);
+        let mut unique = crate::engine::UniqueTracker::with_budget(
+            target,
+            Some(crate::engine::DEFAULT_UNIQUE_BUDGET),
+        );
         let rows = crate::sources::check_ndjson_reader_profiled(
             target,
             BufReader::new(ndjson.as_bytes()),
@@ -397,18 +401,29 @@ fn check(args: &Value) -> ToolResult {
         ));
     }
     for r in &mut reports {
-        r.unenforced = unenforced.clone();
+        r.skip_rules(&unenforced);
     }
     let budget = compiled.policy.max_violations;
     let total: u64 = reports.iter().map(|r| r.violations).sum();
     // As `covenant check` decides: a warn-only contract reports violations
     // and never fails a run.
     let warn_only = compiled.policy.on_violation == crate::spec::OnViolation::Warn;
-    let passed = warn_only || total <= budget;
+    // A `unique` rule whose budget ran out did not check every record: no
+    // pass, unless the caller allowed a partial check.
+    let unfinished = !flag(args, "allow_unenforced")?
+        && !warn_only
+        && reports.iter().any(|r| r.unique_stopped.is_some());
+    let passed = !unfinished && (warn_only || total <= budget);
     let mut text: String = reports.iter().map(|r| r.render_human(budget)).collect();
     text.push_str(&format!(
         "verdict: {} — {total} violation{} (budget {budget}{})",
-        if passed { "PASS" } else { "FAIL" },
+        if unfinished {
+            "UNFINISHED: `unique` ran out of memory; allow_unenforced accepts a partial check"
+        } else if passed {
+            "PASS"
+        } else {
+            "FAIL"
+        },
         if total == 1 { "" } else { "s" },
         if warn_only {
             "; policy is on_violation: warn — reporting only, not failing"
@@ -423,7 +438,7 @@ fn check(args: &Value) -> ToolResult {
     }
     Ok((
         text,
-        json!({ "passed": passed, "violations": total, "budget": budget, "warn_only": warn_only, "partial": !unenforced.is_empty(), "reports": reports }),
+        json!({ "passed": passed, "violations": total, "budget": budget, "warn_only": warn_only, "partial": !unenforced.is_empty() || reports.iter().any(|r| r.unique_stopped.is_some()), "unfinished": unfinished, "reports": reports }),
     ))
 }
 

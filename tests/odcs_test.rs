@@ -864,3 +864,15 @@ fn a_partial_diff_names_every_rule_it_did_not_compare() {
         "{text}"
     );
 }
+
+/// A key given twice in an ODCS document is refused as the ODCS document it is,
+/// not misread as a native contract because the duplicate broke detection.
+#[test]
+fn a_duplicate_key_in_an_odcs_document_is_said_as_such() {
+    let doc = "apiVersion: v3.2.0\nkind: DataContract\nid: orders\nversion: 1.0.0\nid: again\n\
+               schema: []\n";
+    let err = Contract::load(doc, "dup.odcs.yaml")
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("ODCS") && err.contains("duplicate"), "{err}");
+}

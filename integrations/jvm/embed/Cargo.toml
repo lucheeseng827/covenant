@@ -8,7 +8,7 @@
 name = "covenant-embed"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.85"
+rust-version = "1.89"
 license = "Apache-2.0"
 publish = true
 description = "The Covenant gate as a WebAssembly reactor module with a C ABI, for embedding in WebAssembly hosts such as the JVM."

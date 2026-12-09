@@ -39,6 +39,17 @@ fn signatures() {
         &mut Vec<Violation>,
     ) -> bool = validate_record;
     let _: fn(&CompiledModel) -> UniqueTracker = UniqueTracker::new;
+    let _: fn(&CompiledModel, Option<u64>) -> UniqueTracker = UniqueTracker::with_budget;
+    let _: fn(&mut UniqueTracker, usize, &str) -> bool = UniqueTracker::insert;
+    let _: fn(&mut UniqueTracker, usize, &str) -> Seen = UniqueTracker::observe;
+    let _: fn(&UniqueTracker) -> u64 = UniqueTracker::held_bytes;
+    let _: fn(&UniqueTracker) -> Option<u64> = UniqueTracker::budget;
+    let _: fn(&UniqueTracker) -> Option<usize> = UniqueTracker::spent;
+    let _: u64 = DEFAULT_UNIQUE_BUDGET;
+    let _: fn(&mut Collector, &CompiledModel, u64, u64) = Collector::unique_unheld;
+    let _: fn(&mut CheckReport, &[UnenforcedRule]) = CheckReport::skip_rules;
+    let _ = |s: UniqueStopped| -> (Vec<String>, u64, u64) { (s.fields, s.row, s.budget) };
+    let _ = |r: CheckReport| -> Option<UniqueStopped> { r.unique_stopped };
     let _: fn(usize) -> Collector = Collector::new;
     let _: fn(Collector, ReportHeader, u64) -> CheckReport = Collector::into_report;
     let _: fn(&CompiledContract, &CompiledModel, &Path, Option<DataFormat>) -> Result<CheckReport> =
@@ -50,6 +61,14 @@ fn signatures() {
         Option<DataFormat>,
         Option<&mut Profiler>,
     ) -> Result<CheckReport> = check_path_profiled;
+    let _: fn(
+        &CompiledContract,
+        &CompiledModel,
+        &Path,
+        Option<DataFormat>,
+        Option<&mut Profiler>,
+        Option<u64>,
+    ) -> Result<CheckReport> = check_path_budgeted;
     let _: fn(&Path) -> Result<DataFormat> = DataFormat::infer;
     let _: fn(&CheckReport, u64) -> bool = CheckReport::passed;
     let _: fn(&CheckReport, u64) -> String = CheckReport::render_human;

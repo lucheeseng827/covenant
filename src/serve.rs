@@ -212,7 +212,7 @@ async fn check(State(state): State<Arc<AppState>>, body: String) -> impl IntoRes
         }
     };
     let mut collector = Collector::new(state.compiled.policy.sample_violations);
-    let mut unique = UniqueTracker::new(model);
+    let mut unique = UniqueTracker::with_budget(model, Some(crate::engine::DEFAULT_UNIQUE_BUDGET));
     match check_ndjson_reader(model, body.as_bytes(), &mut unique, &mut collector) {
         Ok(rows) => {
             let mut report = collector.into_report(
@@ -225,7 +225,7 @@ async fn check(State(state): State<Arc<AppState>>, body: String) -> impl IntoRes
                 },
                 rows,
             );
-            report.unenforced = state.unenforced.clone();
+            report.skip_rules(&state.unenforced);
             (
                 StatusCode::OK,
                 Json(serde_json::to_value(&report).expect("report serializes")),

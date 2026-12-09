@@ -33,12 +33,14 @@ pub use crate::drift::{drift, DriftReport, DriftThresholds, Finding, Metric, Not
 #[cfg(feature = "arrow")]
 pub use crate::engine::arrow::{validate_batch, validate_source_batch, SchemaFindings};
 pub use crate::engine::row::validate_record;
-pub use crate::engine::UniqueTracker;
+pub use crate::engine::{Seen, UniqueTracker, DEFAULT_UNIQUE_BUDGET};
 pub use crate::error::{CovenantError, Result};
 pub use crate::gate::{run as gate, DlqEnvelope, GateOutcome, GateStats, RecordGate, Verdict};
 pub use crate::profile::{Profile, ProfileSummary, Profiler};
-pub use crate::report::{CheckReport, Collector, ReportHeader, Rule, RuleCount, Violation};
-pub use crate::sources::{check_path, check_path_profiled, DataFormat};
+pub use crate::report::{
+    CheckReport, Collector, ReportHeader, Rule, RuleCount, UniqueStopped, Violation,
+};
+pub use crate::sources::{check_path, check_path_budgeted, check_path_profiled, DataFormat};
 pub use crate::spec::{
     Contract, LintFinding, LintLevel, LoadedContract, SourceFormat, UnenforcedRule,
 };

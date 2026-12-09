@@ -835,7 +835,11 @@ fn check_unique(
     out: &mut Collector,
 ) {
     let Some(tracker) = unique else { return };
-    if !tracker.insert(field_idx, key) {
+    let seen = tracker.observe(field_idx, key);
+    if seen == super::Seen::Unheld {
+        out.unique_unheld(model, row, tracker.budget().unwrap_or(0));
+    }
+    if seen == super::Seen::Again {
         out.record(Some(&field.name), Rule::Unique, || Violation {
             model: model.name.clone(),
             field: Some(field.name.clone()),

@@ -388,7 +388,7 @@ impl Contract {
     pub fn load(source: &str, origin: &str) -> Result<LoadedContract> {
         // Detection only: a document that isn't valid YAML at all falls
         // through to the native parser, so its error message is unchanged.
-        let is_odcs = serde_yaml::from_str::<serde_yaml::Value>(source)
+        let is_odcs = crate::yaml::probe::<serde_json::Value>(source)
             .map(|v| crate::odcs::looks_like_odcs(&v))
             .unwrap_or(false);
         if is_odcs {
@@ -402,7 +402,7 @@ impl Contract {
                 notes: read.notes,
             });
         }
-        let contract = serde_yaml::from_str(source).map_err(|e| CovenantError::ContractParse {
+        let contract = crate::yaml::from_str(source).map_err(|e| CovenantError::ContractParse {
             path: origin.to_string(),
             message: e.to_string(),
         })?;

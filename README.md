@@ -1,12 +1,34 @@
 <img src="docs/images/covenant-logo.svg" alt="" width="72">
 
-# Covenant — data-contract enforcement runtime
+# Covenant
+
+A **data-contract enforcement runtime**. Covenant compiles a contract once and
+runs it at every boundary the data crosses — a CI file gate, a stream
+interceptor, an Arrow library API — as one static Rust binary.
+
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/lucheeseng827/covenant?sort=semver)](https://github.com/lucheeseng827/covenant/releases)
+[![crates.io](https://img.shields.io/crates/v/covenant-data)](https://crates.io/crates/covenant-data)
+[![Docker pulls](https://img.shields.io/docker/pulls/mancube/covenant)](https://hub.docker.com/r/mancube/covenant)
+[![Image size](https://img.shields.io/docker/image-size/mancube/covenant?sort=semver&label=image)](https://hub.docker.com/r/mancube/covenant)
+[![Platforms](https://img.shields.io/badge/platform-linux%20%7C%20macOS%20%7C%20windows-informational)](https://github.com/lucheeseng827/covenant/releases)
+
+**Status: released.** The current release is **0.3.0**. Each tagged release
+publishes:
+- static `covenant` binaries for Linux (x86_64, arm64; musl), macOS (arm64,
+  x86_64) and Windows (x86_64) on the
+  [release page](https://github.com/lucheeseng827/covenant/releases), each
+  signed keylessly with build provenance, with `SHA256SUMS` and a CycloneDX SBOM;
+- the crate `covenant-data` on crates.io;
+- the Homebrew formula, in this repository (it is the tap);
+- the multi-arch image (`linux/amd64`, `linux/arm64`) `mancube/covenant`, signed,
+  with provenance.
+
+See [Install](#install) for each.
 
 > Most data-contract tools are an honor system with a search interface.
 > Covenant is the enforcement half: it *runs* the contract, at the boundary,
 > fast enough to sit in the data path.
-
-**Status:** MVP (v0.1.0) · **License:** Apache-2.0
 
 ## The problem
 
@@ -261,6 +283,13 @@ boundary is deliberately not in the schema. The one advisory marker is
 diff classifier reports the transition and `consumer-check` warns every
 reader that still declares the field.
 
+`unique` holds every distinct value it has seen, so it has a memory budget:
+512 MiB unless `check --unique-memory` says otherwise (`2G`, `256M`) — some five
+million short values. Past it, uniqueness is not checked for the rest of the input
+while every other rule still is, and `check` gives no verdict (exit 2) unless
+`--allow-unenforced` accepts a partial one; the report's `unique_stopped` and
+`unenforced` say from which row.
+
 One documented representation caveat: columnar formats (CSV/Parquet/Arrow)
 cannot distinguish "key absent" from "explicit null", so a null in an
 *optional* (`required: false`, `nullable: false`) field's column is treated
@@ -283,7 +312,7 @@ use covenant::prelude::*;
 let contract = CompiledContract::compile(&Contract::from_path("orders.yaml".as_ref())?)?;
 let model = contract.resolve_model(None)?;
 let mut collector = Collector::new(contract.policy.sample_violations);
-let mut unique = UniqueTracker::new(model);  // uniqueness spans the source
+let mut unique = UniqueTracker::with_budget(model, Some(DEFAULT_UNIQUE_BUDGET));  // uniqueness spans the source
 let mut schema = SchemaFindings::new();      // a schema problem counts once per source
 let mut rows = 0;
 for batch in reader {                        // any RecordBatch source
@@ -670,7 +699,7 @@ without a reachable server the app runs on demo data and says so.
 |------|---------|
 | 0 | clean — data conforms / diff acceptable |
 | 1 | the *subject* violates: data breaks the contract, the diff is breaking, (`validate`) the contract has error-level lint findings, or (`drift`) the data drifted past a threshold |
-| 2 | the *run* failed (bad flags, unreadable/unparseable file; for `check`/`gate`/`diff`, a contract too broken to enforce; for `export`, a rule the engine has no exact equivalent for) |
+| 2 | the *run* failed (bad flags, unreadable/unparseable file; for `check`/`gate`/`diff`, a contract too broken to enforce; for `check`, `unique` values past `--unique-memory` on a blocking contract, unless `--allow-unenforced` accepts a partial check; for `export`, a rule the engine has no exact equivalent for) |
 
 ## Repo layout
 

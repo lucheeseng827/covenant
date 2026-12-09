@@ -776,3 +776,226 @@ models:
         .unwrap();
     assert_eq!(out.status.code(), Some(0));
 }
+
+/// A `unique` rule holds every distinct value it has seen, within
+/// `--unique-memory`. Past it, uniqueness is not checked for the rest of the
+/// input, and the check gives no verdict (exit 2) unless `--allow-unenforced`
+/// accepts a partial one, which the report marks. NDJSON goes through the row
+/// engine, CSV through the Arrow engine: both stop.
+#[test]
+fn unique_values_past_their_memory_refuse_a_verdict_unless_partial_is_allowed() {
+    let dir = tempfile::tempdir().unwrap();
+    let contract = write(&dir, "c.yaml", CONTRACT);
+    let (mut ndjson, mut csv) = (String::new(), String::from("order_id,amount,currency\n"));
+    for i in 0..200 {
+        let id = format!("ord_{i:04}");
+        ndjson.push_str(&format!(
+            "{{\"order_id\":\"{id}\",\"amount\":1,\"currency\":\"USD\"}}\n"
+        ));
+        csv.push_str(&format!("{id},1,USD\n"));
+    }
+    let inputs = [write(&dir, "o.ndjson", &ndjson), write(&dir, "o.csv", &csv)];
+    for data in &inputs {
+        // The default budget holds them all.
+        let out = Command::new(BIN)
+            .args(["check", "--format", "json", "--contract"])
+            .arg(&contract)
+            .arg(data)
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let reports: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert!(reports[0].get("unique_stopped").is_none(), "{reports}");
+
+        // 1 KiB holds a handful: no verdict, and the error says what to do.
+        let out = Command::new(BIN)
+            .args(["check", "--unique-memory", "1K", "--contract"])
+            .arg(&contract)
+            .arg(data)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{}: {stderr}", data.display());
+        assert!(
+            stderr.contains("\"order_id\"")
+                && stderr.contains("--unique-memory")
+                && stderr.contains("--allow-unenforced"),
+            "{stderr}"
+        );
+
+        // Allowed, it is a partial check, and says so.
+        let out = Command::new(BIN)
+            .args([
+                "check",
+                "--allow-unenforced",
+                "--unique-memory",
+                "1K",
+                "--format",
+                "json",
+                "--contract",
+            ])
+            .arg(&contract)
+            .arg(data)
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let reports: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let stopped = &reports[0]["unique_stopped"];
+        assert_eq!(
+            stopped["fields"],
+            serde_json::json!(["order_id"]),
+            "{reports}"
+        );
+        assert_eq!(stopped["budget"], 1024);
+        let row = stopped["row"].as_u64().unwrap();
+        assert!(row > 0 && row < 200, "{stopped}");
+        assert_eq!(reports[0]["unenforced"][0]["rule"], "unique");
+        assert_eq!(
+            reports[0]["unenforced"][0]["path"],
+            "models.orders.fields.order_id"
+        );
+    }
+
+    // A repeat of a value held before the budget ran out is still caught.
+    let repeated = write(
+        &dir,
+        "r.ndjson",
+        &format!("{ndjson}{{\"order_id\":\"ord_0000\",\"amount\":1,\"currency\":\"USD\"}}\n"),
+    );
+    let out = Command::new(BIN)
+        .args([
+            "check",
+            "--allow-unenforced",
+            "--unique-memory",
+            "1K",
+            "--format",
+            "json",
+            "--contract",
+        ])
+        .arg(&contract)
+        .arg(&repeated)
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let reports: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(reports[0]["violations"], 1, "{reports}");
+    assert_eq!(reports[0]["per_rule"][0]["rule"], "unique");
+}
+
+/// The budget is the tracker's, not a field's: past it no `unique` field holds
+/// a new value, so the report names every one of them. A contract that only
+/// warns gives no verdict to withhold, so it reports the stop and exits as
+/// it would have, without exit 2.
+#[test]
+fn a_spent_budget_names_every_unique_field_and_a_warn_only_contract_still_reports() {
+    let dir = tempfile::tempdir().unwrap();
+    let contract = |policy: &str| {
+        format!(
+            "covenant: 1\nid: pairs\nversion: 1.0.0\nmodels:\n  pairs:\n    fields:\n      \
+             a: {{ type: string, unique: true }}\n      b: {{ type: string, unique: true }}\n\
+             {policy}"
+        )
+    };
+    let blocking = write(&dir, "c.yaml", &contract(""));
+    let warning = write(&dir, "w.yaml", &contract("policy:\n  on_violation: warn\n"));
+    let data: String = (0..200)
+        .map(|i| format!("{{\"a\":\"a{i:04}\",\"b\":\"b{i:04}\"}}\n"))
+        .collect();
+    let data = write(&dir, "p.ndjson", &data);
+
+    let out = Command::new(BIN)
+        .args([
+            "check",
+            "--allow-unenforced",
+            "--unique-memory",
+            "1K",
+            "--format",
+            "json",
+            "--contract",
+        ])
+        .arg(&blocking)
+        .arg(&data)
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let reports: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        reports[0]["unique_stopped"]["fields"],
+        serde_json::json!(["a", "b"]),
+        "{reports}"
+    );
+    let paths: Vec<&str> = reports[0]["unenforced"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|u| u["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        paths,
+        ["models.pairs.fields.a", "models.pairs.fields.b"],
+        "{reports}"
+    );
+
+    let out = Command::new(BIN)
+        .args([
+            "check",
+            "--unique-memory",
+            "1K",
+            "--format",
+            "json",
+            "--contract",
+        ])
+        .arg(&warning)
+        .arg(&data)
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "warn-only reports, it does not refuse: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let reports: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(reports[0]["unique_stopped"].is_object(), "{reports}");
+}
+
+/// The library's `check_path` holds every value, as it always did, so its
+/// `passed()` is a whole verdict; a bound is asked for, with
+/// `check_path_budgeted`, and then the report says where it stopped.
+#[test]
+fn check_path_has_no_budget_unless_one_is_asked_for() {
+    use covenant::prelude::*;
+    let dir = tempfile::tempdir().unwrap();
+    let contract = write(&dir, "c.yaml", CONTRACT);
+    let data: String = (0..200)
+        .map(|i| format!("{{\"order_id\":\"ord_{i:04}\",\"amount\":1,\"currency\":\"USD\"}}\n"))
+        .collect();
+    let data = write(&dir, "o.ndjson", &data);
+    let compiled = CompiledContract::compile(&Contract::from_path(&contract).unwrap()).unwrap();
+    let model = compiled.resolve_model(None).unwrap();
+
+    let whole = check_path(&compiled, model, &data, None).unwrap();
+    assert!(whole.unique_stopped.is_none());
+    let bounded = check_path_budgeted(&compiled, model, &data, None, None, Some(1024)).unwrap();
+    assert_eq!(bounded.unique_stopped.unwrap().fields, ["order_id"]);
+}

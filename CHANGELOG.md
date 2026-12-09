@@ -2,6 +2,108 @@
 
 ## Unreleased
 
+## 0.3.0 — 2026-12-08
+
+### Upgrading from 0.2.1
+
+Four changes can change what an existing setup does; each is described below.
+
+- A key given twice in one mapping of a contract or manifest is an error. Before, the last
+  one won.
+- A merge key (`<<: *base`) merges, where it read as a field named `<<`.
+- A `check` whose `unique` values pass 512 MiB (`--unique-memory`) exits 2 with no verdict,
+  unless `--allow-unenforced` accepts a partial check.
+- Building from source needs Rust 1.89 (was 1.85). The released binaries are unaffected.
+
+### Security: reading a contract holds a few MiB at most
+
+- **0.2.1 could be made to hold almost any amount of memory by a small contract.** A
+  contract of 15 KB, one anchor of 3,000 values aliased 3,000 times, made it hold 854 MiB
+  before refusing it. What such a contract holds grows with the square of its size: 7.5 KB
+  held 213 MiB, and 30 KB 3,412 MiB.
+  Anything that reads a contract it is sent was exposed: `covenant serve`'s
+  `POST /v1/validate`, the MCP tools' inline `contract`, and a library caller of
+  `Contract::load`. serde_yaml's own limit, at most a hundred alias replays for each event
+  in the document, did not stop it.
+- 0.3.0 reads YAML with serde-saphyr (below), with tighter limits on what aliases may cost:
+  anchors keep at most 10,000 events and 1 MiB of text for their aliases to replay, a
+  document's text with its aliases expanded is at most 8 MiB, and a document has at most
+  250,000 nodes. That contract is refused holding 11 MiB; one of 532 bytes, anchors nested
+  ten deep, holding 3 MiB (0.2.1: 15 MiB).
+- A contract that reuses one anchor in every field (`f: *text`) still reads.
+- `tests/yaml_memory_test.rs` measures what reading each of these holds.
+
+### Smaller
+
+- The exit-code table lists the `unique` budget: a blocking contract whose `unique` values
+  pass `--unique-memory` exits 2, unless `--allow-unenforced` accepts a partial check.
+- `check`'s human report heads skipped rules "not enforced", without "(--allow-unenforced)":
+  a `unique` rule stopped by its budget is listed there in a run that never passed the flag.
+
+### YAML: serde-saphyr in place of the deprecated serde_yaml
+
+- Contracts, consumer manifests and conformance vectors are read with serde-saphyr
+  2.2. It is maintained and panic-free on malformed input, with limits on depth,
+  nodes, events and aliases, so an alias bomb is refused. serde_yaml 0.9 is
+  deprecated, and covenant-data no longer depends on it.
+- It reads YAML 1.2's core schema, as serde_yaml did.
+  - `yes`, `no`, `on`, `off` and `y` stay text, as do `010` and `1_000`. So does every
+    value an `allowed:` list is compared with.
+  - Every YAML file in the repository read exactly as it did: the 86 contracts, fixtures,
+    conformance vectors and manifests, compared value for value once, with a throwaway
+    program that parsed each with both readers. The scalar cases it covered are now unit
+    tests in `src/yaml.rs`.
+- A document that does not read is said in one line: where it is wrong and what is
+  wrong. For example: `duplicate mapping key `a` is not allowed here at line 8, column 7`.
+- **Changed: two documents read differently, on purpose.**
+  - A key given twice in one mapping is an error. Before, the last silently won, so a
+    field defined twice lost its first definition.
+  - A merge key (`<<: *base`) merges. Before, it read as a field named `<<`.
+- **Changed: the minimum supported Rust is 1.89** (was 1.85), the version
+  serde-saphyr needs. `cargo install` and the Python binding's source build need
+  1.89 or later; the released binaries and wheels are unaffected.
+
+### `unique` has a memory budget
+
+- A `unique` rule holds every distinct value it has seen, and a large input could take
+  memory without limit. Covenant's checks now hold them within a budget, 512 MiB unless
+  `check --unique-memory` says otherwise (`2G`, `256M`). That covers `check`, MCP
+  `check`, `serve` and the Python binding. The library's `check_path` and
+  `check_path_profiled` hold every value, as before, so the verdict `passed()` gives on
+  their report is a whole one; `check_path_budgeted` asks for a bound.
+  - The budget counts each value's length plus 100 bytes for the set holding it, set by
+    measurement. In `covenant check`, 2 million 36-character ids took 234 MiB at their
+    peak (254 for the whole run), and the budget counts them as 259.
+  - Past it, no value not seen before is held, not even a shorter one that would fit. A
+    repeat of a value held earlier is still caught, and every other rule is still checked
+    on every row.
+  - `covenant gate`'s uniqueness stays unbounded, as before. A gate that quietly stopped
+    catching duplicates would be worse than one that grows; bounding a stream needs a
+    window, which is a known gap.
+  - The report's new `unique_stopped` field (fields, row, budget) and an `unenforced`
+    entry for each `unique` field say from where uniqueness was not checked. The budget is
+    the tracker's, so every `unique` field stops at that row.
+- **Changed: a check whose `unique` values pass the budget gives no verdict.** It exits 2,
+  naming `--unique-memory` and `--allow-unenforced`, and delivers no report document or
+  lineage. With `--allow-unenforced` it is judged on its violations and marked partial. A
+  contract with `on_violation: warn` gives no verdict to withhold: it reports the stop
+  and exits as it would have.
+  - The MCP `check` tool answers `passed: false, unfinished: true` instead.
+  - The Python binding's `passed()` is false, and its outcome `fail`.
+  - `serve`'s check endpoint still answers the report, with `unique_stopped` set and the
+    rule listed under `unenforced`: the caller judges it. A request body is bounded anyway.
+  - A check that holds fewer than ~5 million short distinct values behaves as before.
+- API, additive:
+  - `UniqueTracker::with_budget`, `observe` (returns `Seen`: `New`, `Again` or `Unheld`),
+    `held_bytes`, `budget` and `spent`, plus `DEFAULT_UNIQUE_BUDGET`.
+  - `check_path_budgeted`.
+  - `Collector::unique_unheld`.
+  - `CheckReport::unique_stopped` and `CheckReport::skip_rules`, which adds the contract's
+    skipped rules ahead of the run's own. Callers that assigned `report.unenforced`
+    themselves should call it instead, or they erase the run's entry.
+  - `UniqueTracker::new` has no budget, as before, so an embedder that never asks gets
+    no silent stop. `Default` still tracks nothing.
+
 ## 0.2.1 — 2026-10-27
 
 ### Docker image: the quick start writes

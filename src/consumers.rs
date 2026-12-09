@@ -87,7 +87,7 @@ impl ConsumerManifest {
     /// would report "nobody breaks" exactly when someone does.
     pub fn parse(source: &str, origin: &str) -> Result<ConsumerManifest> {
         let manifest: ConsumerManifest =
-            serde_yaml::from_str(source).map_err(|e| CovenantError::ManifestInvalid {
+            crate::yaml::from_str(source).map_err(|e| CovenantError::ManifestInvalid {
                 path: origin.to_string(),
                 message: e.to_string(),
             })?;

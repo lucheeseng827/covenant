@@ -5,9 +5,9 @@
 
 [package]
 name = "covenant-python"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2021"
-rust-version = "1.85"
+rust-version = "1.89"
 license = "Apache-2.0"
 publish = true
 description = "Python bindings for the Covenant engine (pyo3 + maturin, abi3), published to PyPI as covenant-data."
