@@ -3,28 +3,28 @@
 class Covenant < Formula
   desc "Data-contract enforcement runtime: one contract, run at every boundary"
   homepage "https://github.com/lucheeseng827/covenant"
-  version "0.3.0"
+  version "0.4.0"
   license "Apache-2.0"
 
   on_macos do
     on_arm do
-      url "https://github.com/lucheeseng827/covenant/releases/download/v0.3.0/covenant-aarch64-apple-darwin.tar.gz"
-      sha256 "972ca53724d58cf6c8983de88b753907d10bad31b80cd0a05a16277c0ac81740"
+      url "https://github.com/lucheeseng827/covenant/releases/download/v0.4.0/covenant-aarch64-apple-darwin.tar.gz"
+      sha256 "df01aa2ad1283180c2e14154ef678f9850d8489f4303404fec46db79eda92f16"
     end
     on_intel do
-      url "https://github.com/lucheeseng827/covenant/releases/download/v0.3.0/covenant-x86_64-apple-darwin.tar.gz"
-      sha256 "8c960679e5965d33b2cb2a50a234f3f63d7f46605f8fd513e15ec245d531d0a5"
+      url "https://github.com/lucheeseng827/covenant/releases/download/v0.4.0/covenant-x86_64-apple-darwin.tar.gz"
+      sha256 "a03f40676b0027d05fe8b8b4c5d4aa24a30c5ab0c50a128394b596410737d693"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/lucheeseng827/covenant/releases/download/v0.3.0/covenant-aarch64-unknown-linux-musl.tar.gz"
-      sha256 "16e0aae053203194356ce6eb3c316ff146da0cf82445a0f5afdea997856d7c4a"
+      url "https://github.com/lucheeseng827/covenant/releases/download/v0.4.0/covenant-aarch64-unknown-linux-musl.tar.gz"
+      sha256 "b17ab2db333a3923a0de68ae27e8710f5f6a3194a3a47221975d8e963c917a16"
     end
     on_intel do
-      url "https://github.com/lucheeseng827/covenant/releases/download/v0.3.0/covenant-x86_64-unknown-linux-musl.tar.gz"
-      sha256 "b80bdb6f7dd1ed3fcf248192a75c97810b5f25bb8405b1f550e3134edeaadcba"
+      url "https://github.com/lucheeseng827/covenant/releases/download/v0.4.0/covenant-x86_64-unknown-linux-musl.tar.gz"
+      sha256 "f78684a43ecbb2e7d498dcf38898f5b135c47f73141a81e292f425de705a09f1"
     end
   end
 
