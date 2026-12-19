@@ -12,13 +12,13 @@ dead letter.
 | `embed/` | The gate as a WebAssembly reactor module (`covenant_embed.wasm`). One instance holds one gate; see `embed/src/lib.rs` for the ABI. |
 | `covenant-jvm/` | `Gate`, `Verdict`, `UniqueKeys`, `Stats`: the gate for any JVM program. Java 17+. |
 | `covenant-connect/` | `CovenantGate`, a Kafka Connect single message transformation, shaded into one jar. |
-| `covenant-kroxylicious/` | `CovenantGateFilterFactory`, a Kroxylicious filter: the gate in a Kafka proxy, refusing records at produce time. |
+| `covenant-kroxylicious/` | `CovenantGateFilterFactory`, a Kroxylicious filter: the gate in a Kafka proxy, refusing records at produce time. Java 21+, as Kroxylicious itself needs. |
 
 ## Build
 
 ```bash
 rustup target add wasm32-wasip1
-mvn verify            # builds embed/ with cargo, bundles the module, runs the tests
+mvn verify            # JDK 21+; builds embed/ with cargo, bundles the module, runs the tests
 ```
 
 ## The library

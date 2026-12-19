@@ -19,6 +19,11 @@
   <name>Covenant for Kroxylicious</name>
   <description>A Kroxylicious filter that enforces a Covenant data contract on produce requests.</description>
 
+  <properties>
+    <!-- Kroxylicious's API is compiled for Java 21; the other modules stay on 17. -->
+    <maven.compiler.release>21</maven.compiler.release>
+  </properties>
+
   <dependencies>
     <dependency>
       <groupId>net.mancube.covenant</groupId>

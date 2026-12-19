@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.4.0 — 2026-12-20
+
 ### The Python module on PyPI
 
 - `pip install covenant-data` installs the Python module (`import covenant_data`) and the
@@ -19,6 +21,12 @@
   quickstart. Pre-releases do not go to PyPI.
 - `python/Cargo.lock` is now in the repository, resolved as the root lock is, and every wheel
   builds `--locked` against it.
+
+### Fixed
+
+- The Kroxylicious filter builds again: Kroxylicious 0.23's API needs Java 21, so that module
+  now compiles for 21 and needs JDK 21 to build. The Java library and the Kafka Connect
+  transformation still run on Java 17.
 
 ## 0.3.0 — 2026-12-08
 

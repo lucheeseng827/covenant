@@ -28,7 +28,7 @@ No advisories have been published.
 
 Every release is made by `.github/workflows/release.yml` from its version tag, not on a
 maintainer's machine: the binaries on its GitHub Release, the crate on crates.io, the wheels on
-PyPI (from the release after 0.3.0), the Homebrew formula and the container image. Every image from 0.2.0 on, and every binary from the release
+PyPI (from 0.4.0), the Homebrew formula and the container image. Every image from 0.2.0 on, and every binary from the release
 after 0.2.0 on (the first to have binaries), is signed and carries build provenance, and there
 is no signing key for anyone to hold or leak:
 

@@ -66,7 +66,9 @@ fn block_on<F: Future>(future: F) -> F::Output {
     }
 }
 
-/// Create a topic with `partitions` and the given topic configs.
+/// Create a topic with `partitions` and the given topic configs, and wait until
+/// the broker's metadata lists it: the controller answers the creation before
+/// the broker has applied it, and the gate refuses a topic it cannot see.
 fn create_topic(name: &str, partitions: i32, configs: &[(&str, &str)]) {
     let admin: AdminClient<DefaultClientContext> = ClientConfig::new()
         .set("bootstrap.servers", brokers())
@@ -79,6 +81,30 @@ fn create_topic(name: &str, partitions: i32, configs: &[(&str, &str)]) {
     let options = AdminOptions::new().operation_timeout(Some(Duration::from_secs(30)));
     for result in block_on(admin.create_topics([&topic], &options)).unwrap() {
         result.unwrap_or_else(|(topic, e)| panic!("cannot create {topic}: {e}"));
+    }
+    // A consumer, so that asking never creates the topic.
+    let consumer: BaseConsumer = ClientConfig::new()
+        .set("bootstrap.servers", brokers())
+        .create()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let metadata = consumer
+            .fetch_metadata(Some(name), Duration::from_secs(30))
+            .unwrap();
+        let ready = metadata.topics().iter().any(|t| {
+            t.name() == name
+                && t.error().is_none()
+                && t.partitions().len() == partitions as usize
+                && t.partitions()
+                    .iter()
+                    .all(|p| p.error().is_none() && p.leader() >= 0)
+        });
+        if ready {
+            return;
+        }
+        assert!(Instant::now() < deadline, "{name} never became visible");
+        std::thread::sleep(Duration::from_millis(50));
     }
 }
 
@@ -603,15 +629,14 @@ fn the_gate_refuses_a_topic_that_does_not_exist() {
 fn java_partition(key: &[u8], partitions: u32) -> i32 {
     const M: u32 = 0x5bd1_e995;
     let mut h: u32 = 0x9747_b28c ^ key.len() as u32;
-    let mut chunks = key.chunks_exact(4);
-    for c in &mut chunks {
-        let mut k = u32::from_le_bytes([c[0], c[1], c[2], c[3]]);
+    let (chunks, rest) = key.as_chunks::<4>();
+    for c in chunks {
+        let mut k = u32::from_le_bytes(*c);
         k = k.wrapping_mul(M);
         k ^= k >> 24;
         k = k.wrapping_mul(M);
         h = h.wrapping_mul(M) ^ k;
     }
-    let rest = chunks.remainder();
     if rest.len() == 3 {
         h ^= u32::from(rest[2]) << 16;
     }

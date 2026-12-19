@@ -9,7 +9,7 @@ panic = "unwind"
 
 [package]
 name = "covenant-data"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 # Minimum supported Rust: serde-saphyr, the YAML reader, requires 1.89 (arrow/parquet
 # 58 and clap 4.6 need 1.85). CI's `msrv` job reads this line and builds with exactly

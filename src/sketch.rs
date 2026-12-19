@@ -34,13 +34,12 @@ pub fn hash64_and_scalars(bytes: &[u8]) -> (u64, u64) {
     };
     let mut h: u64 = 0x9E37_79B9_7F4A_7C15 ^ (bytes.len() as u64);
     let mut cont = 0;
-    let mut words = bytes.chunks_exact(8);
-    for w in &mut words {
-        let w = u64::from_le_bytes([w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]]);
+    let (words, rest) = bytes.as_chunks::<8>();
+    for w in words {
+        let w = u64::from_le_bytes(*w);
         cont += continuations(w);
         h = (h ^ w).wrapping_mul(0xFF51_AFD7_ED55_8CCD).rotate_left(29);
     }
-    let rest = words.remainder();
     if !rest.is_empty() {
         let w = tail_word(rest);
         cont += continuations(w);
@@ -703,12 +702,11 @@ mod tests {
         // The same value the straightforward padded copy gives, every length.
         let reference = |bytes: &[u8]| -> u64 {
             let mut h: u64 = 0x9E37_79B9_7F4A_7C15 ^ (bytes.len() as u64);
-            let mut words = bytes.chunks_exact(8);
-            for w in &mut words {
-                let w = u64::from_le_bytes(w.try_into().unwrap());
+            let (words, rest) = bytes.as_chunks::<8>();
+            for w in words {
+                let w = u64::from_le_bytes(*w);
                 h = (h ^ w).wrapping_mul(0xFF51_AFD7_ED55_8CCD).rotate_left(29);
             }
-            let rest = words.remainder();
             if !rest.is_empty() {
                 let mut buf = [0u8; 8];
                 buf[..rest.len()].copy_from_slice(rest);

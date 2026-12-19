@@ -290,7 +290,7 @@ jobs:
       - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "21" # Kroxylicious needs 21; the other modules still compile for 17
           cache: maven
           cache-dependency-path: integrations/jvm/**/pom.xml
       - run: cargo build --locked --bin covenant

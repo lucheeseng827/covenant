@@ -13,7 +13,7 @@ interceptor, an Arrow library API — as one static Rust binary.
 [![Image size](https://img.shields.io/docker/image-size/mancube/covenant?sort=semver&label=image)](https://hub.docker.com/r/mancube/covenant)
 [![Platforms](https://img.shields.io/badge/platform-linux%20%7C%20macOS%20%7C%20windows-informational)](https://github.com/lucheeseng827/covenant/releases)
 
-**Status: released.** The current release is **0.3.0**. Each tagged release
+**Status: released.** The current release is **0.4.0**. Each tagged release
 publishes:
 - static `covenant` binaries for Linux (x86_64, arm64; musl), macOS (arm64,
   x86_64) and Windows (x86_64) on the
@@ -147,7 +147,7 @@ cargo binstall covenant-data
 # from source, on crates.io
 cargo install --locked covenant-data
 
-# the Python module, with the command beside it (from the release after 0.3.0)
+# the Python module, with the command beside it (from 0.4.0)
 pip install covenant-data
 
 # the image, from Docker Hub
@@ -354,7 +354,7 @@ message; and the wheel installs the `covenant` command as well. On a 4-core mach
 polars frame with a pattern, bounds, an allowed set and a timestamp checks in about 0.9 s;
 `unique` over 10M distinct strings brings it to about 6.5 s, most of it holding every key.
 
-From the release after 0.3.0, `pip install covenant-data` installs it from PyPI: one abi3 wheel
+From 0.4.0, `pip install covenant-data` installs it from PyPI: one abi3 wheel
 for CPython 3.9 and later on Linux (x86_64 and aarch64, glibc and musl), macOS (arm64 and
 x86_64) and Windows (x86_64), and an sdist that builds anywhere else Rust does. Each wheel is
 built on its own platform and tested there, and carries build provenance
