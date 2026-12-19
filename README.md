@@ -147,6 +147,9 @@ cargo binstall covenant-data
 # from source, on crates.io
 cargo install --locked covenant-data
 
+# the Python module, with the command beside it (from the release after 0.3.0)
+pip install covenant-data
+
 # the image, from Docker Hub
 docker run --rm mancube/covenant:<version> --version
 ```
@@ -351,8 +354,11 @@ message; and the wheel installs the `covenant` command as well. On a 4-core mach
 polars frame with a pattern, bounds, an allowed set and a timestamp checks in about 0.9 s;
 `unique` over 10M distinct strings brings it to about 6.5 s, most of it holding every key.
 
-It builds from `python/` with maturin as one abi3 wheel for CPython 3.9 and later; it is not on
-PyPI yet.
+From the release after 0.3.0, `pip install covenant-data` installs it from PyPI: one abi3 wheel
+for CPython 3.9 and later on Linux (x86_64 and aarch64, glibc and musl), macOS (arm64 and
+x86_64) and Windows (x86_64), and an sdist that builds anywhere else Rust does. Each wheel is
+built on its own platform and tested there, and carries build provenance
+([`SECURITY.md`](SECURITY.md#releases)). It builds from `python/` with maturin.
 
 ## WASM (`covenant.wasm`)
 

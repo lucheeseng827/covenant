@@ -3,6 +3,14 @@
 Data contracts, enforced where the data flows. This is the Python face of
 [Covenant](https://github.com/lucheeseng827/covenant): the same engine as the `covenant` command, in-process.
 
+```bash
+pip install covenant-data
+```
+
+One wheel for CPython 3.9 and later on Linux (x86_64 and aarch64, glibc and musl), macOS
+(arm64 and x86_64) and Windows (x86_64). Elsewhere pip builds it from the sdist, which needs
+a Rust toolchain. It imports as `covenant_data`.
+
 ## Quickstart
 
 ```python

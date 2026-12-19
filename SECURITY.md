@@ -27,8 +27,8 @@ No advisories have been published.
 ## Releases
 
 Every release is made by `.github/workflows/release.yml` from its version tag, not on a
-maintainer's machine: the binaries on its GitHub Release, the crate on crates.io, the Homebrew
-formula and the container image. Every image from 0.2.0 on, and every binary from the release
+maintainer's machine: the binaries on its GitHub Release, the crate on crates.io, the wheels on
+PyPI (from the release after 0.3.0), the Homebrew formula and the container image. Every image from 0.2.0 on, and every binary from the release
 after 0.2.0 on (the first to have binaries), is signed and carries build provenance, and there
 is no signing key for anyone to hold or leak:
 
@@ -36,8 +36,9 @@ is no signing key for anyone to hold or leak:
   its GitHub identity (this repository, that workflow file, that tag) and records each
   signature in its public transparency log. An archive's signature is the Sigstore bundle
   beside it on the release (`<archive>.sigstore.json`); the image's is in the registry.
-- **The provenance** (SLSA) records which workflow built each archive, the SBOM and the image,
-  and from which commit. It is stored in this repository's attestations.
+- **The provenance** (SLSA) records which workflow built each archive, the SBOM, each wheel and
+  the sdist, and the image, and from which commit. It is stored in this repository's
+  attestations.
 - **The SBOM**, `covenant.cdx.json` on each release (CycloneDX), lists everything the binaries
   are built from.
 
@@ -78,6 +79,23 @@ running on that tag; the second, that the same workflow built it from that tag. 
 release publishes comes from a run on its tag (a release finished by hand has to be started on
 the tag too), so both hold for every release since. `0.1.0` and `0.2.0` have no binaries, and
 `0.1.0`'s image predates signing: `cosign verify` reports "no signatures found" for it.
+
+**A wheel or the sdist from PyPI:**
+
+```bash
+V=x.y.z   # the release
+pip download "covenant-data==$V" --no-deps --only-binary=:all: --dest dl   # this machine's wheel
+pip download "covenant-data==$V" --no-deps --no-binary=:all: --dest dl     # the sdist
+for f in dl/*; do
+  gh attestation verify "$f" --repo lucheeseng827/covenant \
+    --signer-workflow lucheeseng827/covenant/.github/workflows/release.yml --source-ref "refs/tags/v$V"
+done
+```
+
+That proves the release workflow built the file from that tag. The release job publishes to
+PyPI by trusted publishing, with no token for anyone to hold, and PyPI shows beside each file
+the attestation the job uploaded with it (PEP 740), naming the same workflow. `pip install`
+checks each file against the SHA-256 PyPI lists for it, not against these attestations.
 
 ## Scope notes
 

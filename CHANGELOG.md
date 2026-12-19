@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### The Python module on PyPI
+
+- `pip install covenant-data` installs the Python module (`import covenant_data`) and the
+  `covenant` command beside it. A release builds one abi3 wheel for CPython 3.9 and later on
+  each of Linux x86_64 and aarch64 (manylinux2014 and musllinux_1_2), macOS arm64 and x86_64,
+  and Windows x86_64, each on its own platform, and runs the wheel's tests there (the
+  musllinux wheels in Alpine). Each wheel carries `LICENSE` and `NOTICE`.
+- An sdist goes with them, for any other platform with a Rust toolchain: the engine's source
+  and the module's, with the lock they were tested with. The release installs from it, which
+  compiles it, and runs the same tests.
+- The wheels and the sdist are attested with the binaries (`gh attestation verify`, as
+  `SECURITY.md` shows), then published by trusted publishing, so no PyPI token exists; PyPI
+  shows the publish attestation beside each file. A release ends by installing
+  `covenant-data` with pip on fresh Linux, macOS and Windows runners and running the
+  quickstart. Pre-releases do not go to PyPI.
+- `python/Cargo.lock` is now in the repository, resolved as the root lock is, and every wheel
+  builds `--locked` against it.
+
 ## 0.3.0 — 2026-12-08
 
 ### Upgrading from 0.2.1

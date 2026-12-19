@@ -41,7 +41,9 @@ EXAMPLES = pathlib.Path(__file__).resolve().parents[2] / "examples"
 CONTRACT = EXAMPLES / "contracts" / "orders.yaml"
 CLEAN = EXAMPLES / "data" / "orders.ndjson"
 DIRTY = EXAMPLES / "data" / "orders_bad.ndjson"
-COMMAND = pathlib.Path(sys.executable).parent / "covenant"
+# The console script the wheel installs beside the interpreter. On Windows it is
+# `covenant.exe`, and a path with no extension is not run there.
+COMMAND = pathlib.Path(sys.executable).parent / ("covenant.exe" if os.name == "nt" else "covenant")
 
 
 def records(path):

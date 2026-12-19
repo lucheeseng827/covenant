@@ -8,30 +8,38 @@
 # A tag v<version> is one release, and this workflow makes all of it:
 #
 #   plan       the version, what this run may publish, and the checks that stop a
-#              release before anything is built: the tag is the crate's version, and
-#              CHANGELOG.md has its section (the release's notes)
+#              release before anything is built: the tag is the crate's version and the
+#              wheel's, and CHANGELOG.md has its section (the release's notes)
 #   binaries   `covenant` for Linux x86_64 and aarch64 (static, musl), macOS arm64 and
 #              x86_64, and Windows x86_64, each built on its own platform, run there on
 #              the examples, and packaged (package.sh) with its LICENSE and NOTICE
 #   crate      the crate as crates.io would take it (`cargo publish --dry-run` builds it
 #              from its package alone), and the CycloneDX SBOM of what it is built from
+#   wheels     the `covenant-data` wheel (abi3, CPython 3.9+, with the `covenant`
+#              command) for Linux x86_64 and aarch64 (manylinux2014 and musllinux_1_2),
+#              macOS arm64 and x86_64, and Windows x86_64, each built on its own platform
+#              and tested there (the musllinux ones in Alpine)
+#   sdist      the source distribution, installed from (which compiles it) and tested
 #   release    SHA256SUMS, the build provenance (SLSA) of every archive and the SBOM, a
 #              keyless signature of each archive (a Sigstore bundle beside it), the same
 #              checks SECURITY.md gives users, and then the GitHub Release: created as a
 #              draft with every file in it and published once, since an immutable
 #              release takes no file after it is published. It waits for the image job,
-#              so a release whose image job fails publishes nothing else
+#              so a release whose image job fails publishes nothing else. The wheels and
+#              the sdist are attested and verified here too, though PyPI carries them
+#   pypi       the wheels and the sdist on PyPI, by trusted publishing, once per file
 #   crates-io  `cargo publish` of covenant-data, once per version
 #   homebrew   Formula/covenant.rb (formula.sh), installed and tested before it is
 #              committed to main: this repository is its own tap
 #   image      the multi-arch image, pushed to Docker Hub, signed, with provenance
-#   installs   `cargo install`, `cargo binstall`, `brew install` and `docker run` of the
-#              release on fresh runners, each running the README quickstart
-#              (quickstart.sh): the release works from a clean machine, or the run fails
+#   installs   `cargo install`, `cargo binstall`, `brew install`, `pip install` and
+#              `docker run` of the release on fresh runners, each running the README
+#              quickstart (quickstart.sh): the release works from a clean machine, or the
+#              run fails
 #
 # A pre-release (a version with a `-`) is built, signed and published on GitHub and
-# Docker Hub, but never claims `latest`, never goes to crates.io and never replaces the
-# formula.
+# Docker Hub, but never claims `latest`, never goes to crates.io or PyPI and never
+# replaces the formula.
 #
 # Signing holds no key. cosign signs each archive and the pushed image KEYLESSLY:
 # Sigstore issues a short-lived certificate to the signing job's GitHub OIDC identity
@@ -68,10 +76,15 @@
 # The jobs that use them declare `environment: cicd` so those resolve. A fork has no
 # such environment: its image run degrades to a build without a push rather than
 # failing, so a contributor is never blocked on credentials they cannot have, and the
-# crates.io, formula and install jobs run for this repository only. Here, a release
+# crates.io, PyPI, formula and install jobs run for this repository only. Here, a release
 # without the Docker Hub pair fails in the image job instead, before anything is
 # published. A rehearsal needs none. The GitHub Release and the formula's commit use the
 # job's own token.
+#
+# PyPI needs no secret. covenant-data has a trusted publisher on PyPI (the project ->
+# Publishing; before its first release, Account -> Publishing -> pending publishers):
+# GitHub, owner lucheeseng827, repository covenant, workflow release.yml, environment
+# pypi. Only the pypi job enters that environment, and only on a release.
 
 name: Release
 
@@ -152,6 +165,10 @@ jobs:
           fi
           CRATE="$(grep -m1 -E '^version[[:space:]]*=' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')"
           [ "$CRATE" = "$V" ] || { echo "::error::version '$V' != crate version '$CRATE'"; exit 1; }
+          # The wheel takes its version from python/Cargo.toml, so that must be the
+          # release's too, or PyPI would get another version under this tag.
+          WHEEL="$(grep -m1 -E '^version[[:space:]]*=' python/Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')"
+          [ "$WHEEL" = "$V" ] || { echo "::error::version '$V' != python/Cargo.toml's version '$WHEEL'"; exit 1; }
           # The release's notes are the CHANGELOG's section for its version.
           if ! awk -v v="$V" '$1 == "##" && $2 == v { found = 1 } END { exit !found }' CHANGELOG.md; then
             if [ "$MODE" = "release" ]; then
@@ -296,9 +313,169 @@ jobs:
           path: sbom/covenant.cdx.json
           if-no-files-found: error
 
+  # The `covenant-data` wheel, imported as `covenant_data`: one abi3 wheel per platform
+  # covers CPython 3.9 and later, and carries the `covenant` command too. Each is built
+  # on its own platform and installed there in a fresh virtualenv to run the wheel's
+  # tests (the musllinux ones in Alpine, on the runner of their architecture).
+  wheels:
+    name: wheel (${{ matrix.name }})
+    needs: plan
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # zig links the Linux wheels: against glibc 2.17, which manylinux2014 promises,
+          # and against musl, which musllinux_1_2 does.
+          - { name: manylinux-x86_64,  os: ubuntu-24.04,     build: "--zig --compatibility manylinux2014" }
+          - { name: manylinux-aarch64, os: ubuntu-24.04-arm, build: "--zig --compatibility manylinux2014" }
+          - { name: musllinux-x86_64,  os: ubuntu-24.04,     alpine: true, target: x86_64-unknown-linux-musl,  build: "--zig --target x86_64-unknown-linux-musl --compatibility musllinux_1_2" }
+          - { name: musllinux-aarch64, os: ubuntu-24.04-arm, alpine: true, target: aarch64-unknown-linux-musl, build: "--zig --target aarch64-unknown-linux-musl --compatibility musllinux_1_2" }
+          - { name: macos-arm64,       os: macos-15 }
+          - { name: macos-x86_64,      os: macos-15-intel }
+          - { name: windows-x86_64,    os: windows-2022 }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # Windows' git would check the sources out with CRLF line endings. Build what the
+      # other platforms build.
+      - name: Check out with the repository's own line endings
+        if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          targets: ${{ matrix.target }}
+
+      # 3.9, the oldest CPython the wheel claims, is tested beside 3.13 on Linux x86_64.
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: |
+            ${{ matrix.name == 'manylinux-x86_64' && '3.9' || '' }}
+            3.13
+
+      - name: Build the wheel
+        env:
+          BUILD: ${{ matrix.build }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          python -m pip install --quiet "maturin>=1.5,<2" twine
+          case "$BUILD" in *--zig*) python -m pip install --quiet ziglang ;; esac
+          # Apache-2.0 travels with the binary: maturin puts the LICENSE and NOTICE it
+          # finds beside pyproject.toml into the wheel's dist-info/licenses.
+          cp LICENSE NOTICE python/
+          cd python
+          # BUILD is a list of flags: split on purpose.
+          # shellcheck disable=SC2086
+          maturin build --release --locked --out ../dist $BUILD
+          cd ..
+          wheels=(dist/*.whl)
+          [ "${#wheels[@]}" -eq 1 ] || { echo "::error::expected one wheel, found: ${wheels[*]}"; exit 1; }
+          echo "Built ${wheels[0]}"
+          python -m twine check --strict "${wheels[0]}"
+          # It carries the licence it ships under.
+          python - "${wheels[0]}" <<'PY'
+          import sys, zipfile
+          names = zipfile.ZipFile(sys.argv[1]).namelist()
+          for licence in ("LICENSE", "NOTICE"):
+              if not any(n.endswith(".dist-info/licenses/" + licence) for n in names):
+                  sys.exit(f"::error::{sys.argv[1]} carries no {licence}")
+          PY
+
+      - name: Install the wheel and run its tests
+        if: ${{ !matrix.alpine }}
+        env:
+          NAME: ${{ matrix.name }}
+        run: |
+          set -euo pipefail
+          pythons=(python)
+          [ "$NAME" = manylinux-x86_64 ] && pythons+=(python3.9)
+          for interpreter in "${pythons[@]}"; do
+            venv="$RUNNER_TEMP/wheel-$interpreter"
+            "$interpreter" -m venv "$venv"
+            py="$venv/bin/python"
+            [ -x "$py" ] || py="$venv/Scripts/python.exe"
+            "$py" -m pip install --quiet --no-index --find-links dist covenant-data
+            # The Arrow tests need pyarrow and polars, from their own wheels only. Where a
+            # platform has none, those tests skip and the annotation says so.
+            if [ "$interpreter" = python ] && \
+              ! "$py" -m pip install --quiet --only-binary=:all: pyarrow polars; then
+              echo "::warning::pyarrow and polars have no wheels for $NAME: its Arrow tests skip"
+            fi
+            (cd python/tests && "$py" -m unittest -v test_covenant_data)
+          done
+
+      # The runner is glibc: a musllinux wheel installs and runs in Alpine. pyarrow and
+      # polars have no musllinux wheels, so the Arrow tests skip there.
+      - name: Install the wheel in Alpine and run its tests
+        if: ${{ matrix.alpine }}
+        run: |
+          set -euo pipefail
+          docker run --rm -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/w" -w /w/python/tests \
+            python:3.13-alpine sh -euc '
+            python -m venv /tmp/wheel
+            /tmp/wheel/bin/python -m pip install --quiet --no-index --find-links /w/dist covenant-data
+            /tmp/wheel/bin/python -m unittest -v test_covenant_data'
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: wheel-${{ matrix.name }}
+          path: dist/*.whl
+          if-no-files-found: error
+
+  # The sdist, for a platform with no wheel: the engine's source and the wheel's, with the
+  # lock they were tested with. Built, then installed from (which compiles it) and tested.
+  sdist:
+    name: the sdist
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.13"
+
+      - name: Build the sdist, then install from it and run the wheel's tests
+        run: |
+          set -euo pipefail
+          python -m pip install --quiet "maturin>=1.5,<2" twine
+          cp LICENSE NOTICE python/
+          (cd python && maturin sdist --out ../dist)
+          ls -l dist
+          python -m twine check --strict dist/*.tar.gz
+          python -m venv "$RUNNER_TEMP/sdist"
+          # --locked: it builds against the lock it carries, or fails.
+          MATURIN_PEP517_ARGS="--locked" \
+            "$RUNNER_TEMP/sdist/bin/python" -m pip install --quiet --no-binary covenant-data dist/*.tar.gz
+          "$RUNNER_TEMP/sdist/bin/python" -m pip install --quiet --only-binary=:all: pyarrow polars
+          (cd python/tests && "$RUNNER_TEMP/sdist/bin/python" -m unittest -v test_covenant_data)
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: wheel-sdist
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
   release:
     name: sign, attest and publish
-    needs: [plan, binaries, crate, image]
+    needs: [plan, binaries, crate, image, wheels, sdist]
     if: needs.plan.outputs.mode != 'dry-run'
     runs-on: ubuntu-24.04
     permissions:
@@ -325,6 +502,14 @@ jobs:
           name: sbom
           path: dist
 
+      # The wheels and the sdist go to PyPI, not on the GitHub Release, but they are
+      # attested and verified here with everything else, before anything is published.
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: dist/python
+          pattern: wheel-*
+          merge-multiple: true
+
       - name: Checksums
         working-directory: dist
         run: |
@@ -334,8 +519,13 @@ jobs:
           archives=(covenant-*.tar.gz covenant-*.zip)
           [ "${#archives[@]}" -eq 5 ] || {
             echo "::error::expected 5 archives, found ${#archives[@]}:"; ls -l; exit 1; }
+          # And seven wheels, one per platform, and the sdist.
+          python=(python/*.whl python/*.tar.gz)
+          [ "${#python[@]}" -eq 8 ] || {
+            echo "::error::expected 7 wheels and the sdist, found ${#python[@]}:"; ls -l python; exit 1; }
           sha256sum "${archives[@]}" covenant.cdx.json > SHA256SUMS
           cat SHA256SUMS
+          sha256sum "${python[@]}"
 
       - name: Attest how each file was built (SLSA provenance)
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
@@ -344,12 +534,14 @@ jobs:
             dist/covenant-*.tar.gz
             dist/covenant-*.zip
             dist/covenant.cdx.json
+            dist/python/*.whl
+            dist/python/*.tar.gz
 
       - uses: sigstore/cosign-installer@ba7bc0a3fef59531c69a25acd34668d6d3fe6f22 # v4.1.0
         with:
           # Pinned: the commands below, and the ones SECURITY.md gives users, were
           # checked against this release. Read its notes before a bump.
-          cosign-release: "v3.1.3"
+          cosign-release: "v3.1.6"
 
       # One Sigstore bundle beside each archive: the signature, its certificate and
       # the transparency-log entry, all that `cosign verify-blob` needs offline.
@@ -395,7 +587,7 @@ jobs:
             cosign verify-blob "$archive" --bundle "$archive.sigstore.json" \
               --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$issuer"
           done
-          for file in covenant-*.tar.gz covenant-*.zip covenant.cdx.json; do
+          for file in covenant-*.tar.gz covenant-*.zip covenant.cdx.json python/*.whl python/*.tar.gz; do
             retry "The build provenance of $file, from $workflow at $RUN_REF" \
               gh attestation verify "$file" --repo "$REPO" \
                 --signer-workflow "$workflow" --source-ref "$RUN_REF"
@@ -467,6 +659,33 @@ jobs:
             echo "  --signer-workflow ${GITHUB_WORKFLOW_REF%@*} --source-ref ${GITHUB_REF}"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # The wheels and the sdist, by trusted publishing: PyPI's publisher for covenant-data
+  # names this repository, this workflow and the `pypi` environment, and the job's OIDC
+  # token is the only credential. The action also uploads a PEP 740 attestation of each
+  # file, which PyPI shows beside it.
+  pypi:
+    name: covenant-data on PyPI
+    needs: [plan, release]
+    # A version on PyPI cannot be reused, so only a stable release goes there, and only
+    # from this repository.
+    if: needs.plan.outputs.mode == 'release' && needs.plan.outputs.prerelease == 'false' && github.repository == 'lucheeseng827/covenant'
+    runs-on: ubuntu-24.04
+    environment: pypi
+    permissions:
+      id-token: write # trusted publishing, and the files' attestations
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: dist
+          pattern: wheel-*
+          merge-multiple: true
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3 (release/v1)
+        with:
+          # A re-run publishes only the files PyPI does not have yet.
+          skip-existing: true
 
   crates-io:
     name: covenant-data on crates.io
@@ -740,7 +959,7 @@ jobs:
         with:
           # Pinned: the commands below, and the ones SECURITY.md gives users, were
           # checked against this release. Read its notes before a bump.
-          cosign-release: "v3.1.3"
+          cosign-release: "v3.1.6"
 
       # The index digest is what gets signed, so every platform's image is covered,
       # and moving a tag later changes nothing about what was signed.
@@ -883,7 +1102,7 @@ jobs:
   # work from a clean machine fails the release here, not in someone's first minute.
   installs:
     name: ${{ matrix.how }} (${{ matrix.os }})
-    needs: [plan, crates-io, homebrew, image]
+    needs: [plan, crates-io, homebrew, image, pypi]
     if: needs.plan.outputs.mode == 'release' && needs.plan.outputs.prerelease == 'false' && github.repository == 'lucheeseng827/covenant'
     runs-on: ${{ matrix.os }}
     permissions:
@@ -899,6 +1118,9 @@ jobs:
           - { how: brew install,   os: macos-15 }
           - { how: brew install,   os: ubuntu-24.04 }
           - { how: docker run,     os: ubuntu-24.04 }
+          - { how: pip install,    os: ubuntu-24.04 }
+          - { how: pip install,    os: macos-15 }
+          - { how: pip install,    os: windows-2022 }
     defaults:
       run:
         shell: bash
@@ -921,6 +1143,11 @@ jobs:
         if: matrix.how == 'cargo binstall'
         with:
           tool: cargo-binstall
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        if: matrix.how == 'pip install'
+        with:
+          python-version: "3.13"
 
       - name: Install covenant with ${{ matrix.how }}
         run: |
@@ -947,6 +1174,23 @@ jobs:
               brew install lucheeseng827/covenant/covenant
               brew test lucheeseng827/covenant/covenant
               echo "COVENANT=$(brew --prefix)/bin/covenant" >> "$GITHUB_ENV"
+              ;;
+            "pip install")
+              # This machine's wheel from PyPI, never a build from the sdist (which would
+              # hide a platform with no wheel), in a fresh virtualenv. PyPI's index can lag
+              # an upload by a minute or two.
+              python -m venv "$RUNNER_TEMP/pip"
+              bin="$RUNNER_TEMP/pip/bin"; exe=""
+              [ -d "$bin" ] || { bin="$RUNNER_TEMP/pip/Scripts"; exe=".exe"; }
+              for attempt in 1 2 3 4 5 6 7 8 9 10; do
+                if "$bin/python$exe" -m pip install --quiet --no-cache-dir --only-binary=:all: \
+                  "covenant-data==$V"; then break; fi
+                [ "$attempt" = 10 ] && { echo "::error::pip could not install covenant-data==$V"; exit 1; }
+                sleep 30
+              done
+              # The module, as its README uses it, beside the command it installs.
+              "$bin/python$exe" -c "import covenant_data as c; r = c.check('examples/data/orders.ndjson', 'examples/contracts/orders.yaml'); assert r.passed, r; print('covenant_data', c.__version__, 'passes the clean example')"
+              echo "COVENANT=$bin/covenant$exe" >> "$GITHUB_ENV"
               ;;
             "docker run")
               docker pull "$IMAGE:$V"
